@@ -51,6 +51,12 @@ def _apply_ledger_for_row(row_num: int):
     if currency.upper() != acc["currency"].upper():
         print(f"[transaction] ledger skip: currency mismatch row={row_num} "
               f"tx={currency} vs account={acc['currency']}")
+        import asyncio
+        asyncio.ensure_future(tg.send_text(
+            f"⚠️ *Lỗi ghi ledger* — giao dịch dòng {row_num} bị bỏ qua.\n"
+            f"Tiền tệ giao dịch *{currency}* không khớp với tài khoản *{acc['currency']}*.\n"
+            f"Kiểm tra lại cấu hình account `{account_id}`."
+        ))
         return
 
     legacy_type = row[6] if len(row) > 6 else "Tiền ra"  # col G
@@ -69,6 +75,11 @@ def _apply_ledger_for_row(row_num: int):
 
 
 async def handle_parent_selected(parts: list[str], message_id: int):
+    async with sh.get_chat_lock(CHAT_ID):
+        await _handle_parent_selected(parts, message_id)
+
+
+async def _handle_parent_selected(parts: list[str], message_id: int):
     # callback_data: p_{rowNum}_{bucketId}
     row_num   = int(parts[1])
     bucket_id = "_".join(parts[2:])
@@ -121,6 +132,11 @@ async def handle_parent_selected(parts: list[str], message_id: int):
 
 
 async def handle_sub_selected(parts: list[str], message_id: int):
+    async with sh.get_chat_lock(CHAT_ID):
+        await _handle_sub_selected(parts, message_id)
+
+
+async def _handle_sub_selected(parts: list[str], message_id: int):
     # callback_data: s_{rowNum}_{subKey}
     row_num = int(parts[1])
     sub_key = "_".join(parts[2:])
@@ -137,6 +153,11 @@ async def handle_sub_selected(parts: list[str], message_id: int):
 
 
 async def handle_freetext_sub(text: str, state: dict):
+    async with sh.get_chat_lock(CHAT_ID):
+        await _handle_freetext_sub(text, state)
+
+
+async def _handle_freetext_sub(text: str, state: dict):
     row_num = state["row_num"]
     parent  = state.get("parent_category") or sh.get_parent_from_sheet(row_num)
     sh.save_custom_sub(parent, text)
@@ -144,6 +165,11 @@ async def handle_freetext_sub(text: str, state: dict):
 
 
 async def handle_inline_new_cat_name(text: str, state: dict):
+    async with sh.get_chat_lock(CHAT_ID):
+        await _handle_inline_new_cat_name(text, state)
+
+
+async def _handle_inline_new_cat_name(text: str, state: dict):
     """User typed name for a brand-new category triggered via the inline '➕ New category' button.
 
     Creates the bucket as track-only (allocated=0, daily_cap=None) for the current month,
@@ -186,6 +212,11 @@ async def handle_inline_new_cat_name(text: str, state: dict):
 
 
 async def handle_recategorize(parts: list[str], message_id: int):
+    async with sh.get_chat_lock(CHAT_ID):
+        await _handle_recategorize(parts, message_id)
+
+
+async def _handle_recategorize(parts: list[str], message_id: int):
     """User tapped 'Wrong category?' — reset the row and re-show the bucket picker."""
     row_num = int(parts[1])
     row = sh.get_transaction_row(row_num)

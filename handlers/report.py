@@ -84,7 +84,11 @@ def _parse_tx_date(s: str, tz) -> datetime | None:
     try:
         dt = datetime.fromisoformat(s)
     except Exception:
-        return None
+        # fromisoformat rejects Vietnamese dd/mm/yyyy format — fall back to
+        # the shared parser which handles all formats used in the sheet.
+        dt = sh._parse_dt(s)
+        if dt is None:
+            return None
     if dt.tzinfo is None:
         dt = tz.localize(dt)
     return dt

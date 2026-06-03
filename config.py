@@ -24,6 +24,14 @@ TELEGRAM_WEBHOOK_SECRET = os.environ.get("TELEGRAM_WEBHOOK_SECRET", "")
 # SePay webhook secret — khớp với API Key đã config trong SePay dashboard
 SEPAY_SECRET = os.environ.get("SEPAY_SECRET", "")
 
+# Casso API key — alternative to SePay for banks not supported by SePay (e.g. Techcombank).
+# Leave empty if using SePay instead.
+CASSO_API_KEY = os.environ.get("CASSO_API_KEY", "")
+
+# Email webhook secret — used by the Gmail Apps Script forwarder.
+# Set to any random string; must match the `secret` field the script sends.
+EMAIL_SECRET = os.environ.get("EMAIL_SECRET", "")
+
 # Cron trigger secret — dùng cho /trigger/* endpoints
 CRON_SECRET = os.environ.get("CRON_SECRET", "")
 

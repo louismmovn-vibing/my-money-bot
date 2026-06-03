@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 import gspread
 from google.oauth2.service_account import Credentials
 from datetime import datetime, date, timezone
@@ -51,6 +52,41 @@ def _invalidate_tx_rows_cache():
 # `not buckets` và cả 2 đều thử seed defaults.
 bootstrap_lock = asyncio.Lock()
 
+# Per-chat asyncio locks — serialize concurrent callback handlers for the same
+# chat_id so rapid button taps don't corrupt state (race: both read then write).
+_chat_locks: dict[str, asyncio.Lock] = {}
+
+
+def get_chat_lock(chat_id) -> asyncio.Lock:
+    """Return (creating if needed) the asyncio.Lock for a chat_id.
+    Ensures only one handler at a time mutates state for a given chat.
+    """
+    key = str(chat_id)
+    if key not in _chat_locks:
+        _chat_locks[key] = asyncio.Lock()
+    return _chat_locks[key]
+
+
+# ─── Sheets API retry ────────────────────────────────────────────
+def _sheets_retry(fn, max_attempts: int = 3, base_delay: float = 2.0):
+    """Retry a synchronous Sheets API call on transient errors (429, 5xx).
+    Uses time.sleep — acceptable for a single-user personal bot where sheet
+    calls already block the event loop. For multi-user deployments, move
+    sheet I/O to a thread pool instead.
+    """
+    for attempt in range(max_attempts):
+        try:
+            return fn()
+        except gspread.exceptions.APIError as e:
+            if attempt == max_attempts - 1:
+                raise
+            status = getattr(e.response, "status_code", 0)
+            if status not in (429, 500, 502, 503):
+                raise
+            delay = base_delay * (2 ** attempt)
+            print(f"[sheets] API {status}, retry {attempt + 1}/{max_attempts} in {delay:.0f}s")
+            time.sleep(delay)
+
 
 def _get_spreadsheet():
     global _gc, _ss
@@ -68,7 +104,7 @@ def _get_spreadsheet():
 
 
 def _sheet(name: str):
-    return _get_spreadsheet().worksheet(name)
+    return _sheets_retry(lambda: _get_spreadsheet().worksheet(name))
 
 
 # ─── Formatting helpers ───────────────────────────────────────
@@ -287,7 +323,6 @@ def get_daily_status(tx_date: datetime) -> dict:
             continue
         r_str = str(r[1])
         if date_str_1 in r_str or date_str_2 in r_str or date_str_3 in r_str:
-            print(f"DEBUG daily row: r[1]={r[1]!r} r[7]={r[7]!r} r[10]={r[10]!r} r[13]={r[13]!r} full={r}")
             spent += _parse_amount(r[7])
     
     remaining = cap - spent
@@ -693,9 +728,7 @@ def append_transaction(
         src_key,                     # U: account_source_key (raw, lowercased)
     ]
     ws.update(f"A{next_row}:U{next_row}", [row_data])
-    _invalidate_tx_rows_cache()  # cache stale sau khi write
-    print(f"DEBUG append_transaction: wrote row {next_row}, amount={amount} {cur} "
-          f"account={account_id!r} src_key={src_key!r} type={ledger_tx_type!r}")
+    _invalidate_tx_rows_cache()
     return next_row
 
 
@@ -785,7 +818,6 @@ def write_budget_row(month_key: str, bucket: dict):
                 bucket.get("daily_cap") or "",
                 "TRUE",
             ]])
-            print(f"DEBUG write_budget_row: updated row {row_num} bucket={bucket['id']} allocated={bucket.get('allocated')}")
             return
     # Row doesn't exist — append
     next_row = _next_row(ws, col=1)
@@ -799,7 +831,6 @@ def write_budget_row(month_key: str, bucket: dict):
         "telegram",
         "",
     ]])
-    print(f"DEBUG write_budget_row: appended row {next_row} bucket={bucket['id']} allocated={bucket.get('allocated')}")
 
 
 # ─── Keyword Rules (auto-categorize by description) ──────────

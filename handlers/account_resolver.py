@@ -9,7 +9,7 @@ Three statuses (plan §4.2):
                      → caller writes the tx with empty account_id (silent).
 
 `source_key` format: f"{source}:{identifier_normalized}"
-   - source ∈ {"sepay", "email_tcb", "email_cake", "email_hangseng"}
+   - source ∈ {"sepay", "casso", "email_tcb", "email_cake", "email_hangseng"}
    - identifier_normalized: lowercased, whitespace stripped.
 
 We deliberately do NOT auto-resolve "default" identifiers (e.g. Cake's
@@ -69,6 +69,11 @@ def _extract_identifier(source: str, payload: dict) -> str | None:
                 return str(v).strip()
         return None
 
+    if source == "casso":
+        # Casso sends bankSubAccId (bank account number); adapter stashes it as _account_hint.
+        v = payload.get("_account_hint")
+        return str(v).strip() if v else None
+
     if source == "email_tcb":
         # The email parser stuffs masked account into _account_hint
         v = payload.get("_account_hint")
@@ -89,11 +94,11 @@ def _extract_identifier(source: str, payload: dict) -> str | None:
 
 
 def _detect_source(payload: dict) -> str:
-    """Determine which extractor to use. Email parsers stamp `_source`;
+    """Determine which extractor to use. Adapters stamp `_source`;
     SePay payloads don't, so `_source` absent → sepay.
     """
     src = payload.get("_source") or ""
-    if src.startswith("email_"):
+    if src in ("casso",) or src.startswith("email_"):
         return src
     return "sepay"
 

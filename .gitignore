@@ -56,3 +56,5 @@ docs/*
 !docs/media/**
 !docs/wiki/
 !docs/wiki/**
+*.json
+!railway.toml

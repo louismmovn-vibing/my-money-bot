@@ -3,25 +3,41 @@
 # Tested on Ubuntu 22.04
 # Usage: bash setup.sh your-domain.com
 
-set -e
-DOMAIN=${1:-"your-domain.com"}
+set -eu
+DOMAIN=${1:?"Usage: bash setup.sh your-domain.com"}
 BOT_DIR="/home/ubuntu/my-money-went-bot"
 
-echo "=== [1/6] Installing system dependencies ==="
-apt update && apt install -y python3.11 python3-pip python3.11-venv nginx certbot python3-certbot-nginx
+# Validate .env exists before doing anything else
+if [ ! -f "$BOT_DIR/.env" ]; then
+    echo "ERROR: $BOT_DIR/.env not found. Copy .env.example and fill in your values first."
+    exit 1
+fi
 
-echo "=== [2/6] Creating project directory ==="
+echo "=== [1/7] Installing system dependencies ==="
+apt update && apt install -y python3.11 python3-pip python3.11-venv nginx certbot python3-certbot-nginx ufw
+
+echo "=== [2/7] Configuring firewall (UFW) ==="
+ufw --force reset
+ufw default deny incoming
+ufw default allow outgoing
+ufw allow ssh
+ufw allow 'Nginx Full'
+# Never expose port 8000 directly — only Nginx proxies to it internally
+ufw --force enable
+echo "Firewall rules applied."
+
+echo "=== [3/7] Creating project directory ==="
 mkdir -p $BOT_DIR
 # Copy your project files here first, then run this script
 # scp -r ./my-money-went-bot ubuntu@your-vps-ip:~/
 
-echo "=== [3/6] Python virtualenv + deps ==="
+echo "=== [4/7] Python virtualenv + deps ==="
 cd $BOT_DIR
 python3.11 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
 
-echo "=== [4/6] systemd service ==="
+echo "=== [5/7] systemd service ==="
 cat > /etc/systemd/system/financial-tracking-bot.service << EOF
 [Unit]
 Description=Financial Tracking Bot — Telegram Bot
@@ -45,7 +61,7 @@ systemctl daemon-reload
 systemctl enable financial-tracking-bot
 systemctl start financial-tracking-bot
 
-echo "=== [5/6] Nginx config ==="
+echo "=== [6/7] Nginx config ==="
 cat > /etc/nginx/sites-available/financial-tracking-bot << EOF
 server {
     listen 80;
@@ -63,8 +79,11 @@ EOF
 ln -sf /etc/nginx/sites-available/financial-tracking-bot /etc/nginx/sites-enabled/
 nginx -t && systemctl reload nginx
 
-echo "=== [6/6] SSL with Let's Encrypt ==="
-certbot --nginx -d $DOMAIN --non-interactive --agree-tos -m admin@$DOMAIN
+echo "=== [7/7] SSL with Let's Encrypt ==="
+certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos -m "admin@$DOMAIN" || {
+    echo "ERROR: Certbot failed. Check that DNS for $DOMAIN points to this server and port 80 is reachable."
+    exit 1
+}
 
 echo ""
 echo "✅ Done! Now set your Telegram webhook:"

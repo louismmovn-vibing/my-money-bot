@@ -13,12 +13,15 @@ import pytz
 from config import (
     CHAT_ID, TELEGRAM_WEBHOOK_SECRET, CRON_SECRET, TIMEZONE,
     TELEGRAM_ENABLED, ZALO_ENABLED, ZALO_INTERACTIVE, ZALO_WEBHOOK_SECRET, ZALO_USER_ID,
+    EMAIL_SECRET,
 )
 import notifier
 import sheets as sh
 import telegram_api as tg
 import zalo_api as zalo
 from handlers.sepay        import handle_sepay_webhook
+from handlers.casso        import handle_casso_webhook
+from handlers.email_parser import parse_bank_email
 from handlers.transaction import handle_parent_selected, handle_sub_selected, handle_freetext_sub, handle_recategorize, handle_inline_new_cat_name
 from handlers.allocation  import (
     start_monthly_allocation, handle_alloc_callback,
@@ -90,6 +93,61 @@ async def webhook(request: Request, bg: BackgroundTasks):
 
     bg.add_task(_process, body)
     return JSONResponse({"ok": True})          # ← 200 right away, no 302
+
+
+# ─── Email webhook endpoint ───────────────────────────────────
+@app.post("/webhook/email")
+async def email_webhook(request: Request, bg: BackgroundTasks):
+    """Receive bank transaction emails forwarded by Gmail Apps Script.
+
+    Expected JSON body:
+      { "secret": "<EMAIL_SECRET>", "from": "automail@techcombank.com.vn",
+        "subject": "...", "body": "<email body text>", "date": "<ISO date>" }
+
+    Security: validates `secret` field against EMAIL_SECRET env var.
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"ok": True})
+
+    incoming_secret = (body.get("secret") or "").strip()
+    if not EMAIL_SECRET or not hmac.compare_digest(incoming_secret, EMAIL_SECRET):
+        print("[email-webhook] rejected: invalid or missing secret")
+        return JSONResponse({"ok": True})
+
+    sender = (body.get("from") or "").strip()
+    email_body = (body.get("body") or "").strip()
+    email_date = (body.get("date") or "").strip()
+
+    if not sender or not email_body:
+        return JSONResponse({"ok": True})
+
+    async def _process_email():
+        parsed = parse_bank_email(sender, email_body, email_date)
+        if parsed is None:
+            print(f"[email-webhook] could not parse email from {sender!r}")
+            return
+        # Inject SEPAY_SECRET so handle_sepay_webhook's secret check passes
+        parsed["apikey"] = __import__("config").SEPAY_SECRET
+        await handle_sepay_webhook(parsed)
+
+    bg.add_task(_process_email)
+    return JSONResponse({"ok": True})
+
+
+# ─── Casso webhook endpoint ───────────────────────────────────
+@app.post("/webhook/casso")
+async def casso_webhook(request: Request, bg: BackgroundTasks):
+    """Receive Casso transaction webhooks (alternative to SePay for Techcombank etc.).
+    Security: validates apiKey field inside JSON body against CASSO_API_KEY.
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"ok": True})
+    bg.add_task(handle_casso_webhook, body)
+    return JSONResponse({"ok": True})
 
 
 # ─── Zalo webhook endpoint ────────────────────────────────────
