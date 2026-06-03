@@ -91,6 +91,12 @@ async def webhook(request: Request, bg: BackgroundTasks):
             print("[webhook] rejected: invalid Telegram webhook secret")
             return JSONResponse({"ok": True})  # 200 to avoid Telegram retries
 
+    # SePay gửi API key qua header Authorization: "Apikey <key>"
+    # Inject vào body để handle_sepay_webhook validate được
+    auth_header = request.headers.get("authorization", "")
+    if auth_header.lower().startswith("apikey "):
+        body.setdefault("apikey", auth_header[7:].strip())
+
     bg.add_task(_process, body)
     return JSONResponse({"ok": True})          # ← 200 right away, no 302
 
