@@ -103,8 +103,21 @@ def _get_spreadsheet():
     return _ss
 
 
+def _ensure_sheet(name: str, headers: list | None = None):
+    """Return worksheet by name, creating it (with optional headers) if missing."""
+    ss = _get_spreadsheet()
+    try:
+        return _sheets_retry(lambda: ss.worksheet(name))
+    except (gspread.WorksheetNotFound, StopIteration, RuntimeError):
+        ws = ss.add_worksheet(title=name, rows=1000, cols=26)
+        if headers:
+            ws.update("A1", [headers])
+        print(f"[sheets] auto-created tab {name!r}")
+        return ws
+
+
 def _sheet(name: str):
-    return _sheets_retry(lambda: _get_spreadsheet().worksheet(name))
+    return _ensure_sheet(name)
 
 
 # ─── Formatting helpers ───────────────────────────────────────
